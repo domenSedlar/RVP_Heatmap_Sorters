@@ -33,6 +33,9 @@ new_categories=[
 def mk_tabl1(df):
     df['algo'] = df['algo'].astype('category').cat.rename_categories(dict(zip(long_categories,new_categories)))
 
+    #df = df[df['algo'] != 'TSP_LIN']
+    #df = df[df['algo'] != 'GTSP->TSP_LIN']
+
     df_rand = df[df['dataset']=='Random']
     df_gds = df[df['dataset']=='GDS_rand']
 
@@ -112,8 +115,8 @@ def mk_fig5(df):
     size_vs_col(df, 'NS4', s=122, linestyle_map=linestyle_map)
 
     plt.show()
-#mk_tabl1(df)
+mk_tabl1(df)
 #mk_fig2(df)
 #mk_fig3(df)
-mk_fig4(df)
+#mk_fig4(df)
 #mk_fig5(df)
