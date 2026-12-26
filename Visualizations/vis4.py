@@ -1,7 +1,9 @@
-from Visualizations.vis import read, tm_vs_score
-from Visualizations.plot_size_vs_col import (size_vs_col, gap_vs_size, make_styles, set_paper_style,
-                              add_shared_legend, add_panel_letters)
+from Visualizations.vis import read
+from Visualizations.plot_size_vs_col import (tm_vs_score, compare_vs_size, per_size_table, trend_summary,
+                              trend_sentence, make_styles, set_paper_style,
+                              add_shared_legend, add_panel_letters, save_figure)
 from matplotlib import pyplot as plt
+import pandas as pd
 import os
 import re
  
@@ -34,37 +36,67 @@ new_categories=[
 ]
 RENAME = dict(zip(long_categories, new_categories))
  
-SCORE_COL = 'NS4'
-# Column that identifies the matrix an algorithm was run on (same matrix -> same value
-# for every algorithm). With it the gap to optimal is computed per matrix, which is much
-# cleaner. Put its name here, e.g. 'matrix_id'; None = gap between the per-size means.
+SCORE_COL = 'NS4'      # lower is better
+OPTIMAL = 'TSP_gurobi'
+ 
+# Column that identifies the matrix an algorithm was run on (the same value for every
+# algorithm on that matrix). With it every comparison is paired (algorithm vs baseline
+# on the same matrix) and the plots/CIs are much cleaner. None = compare per-size means.
 INSTANCE_COL = None
  
-# Sized for the journal: 6.9 in is roughly the 174 mm full text width.
-FIG_W = 6.9
+# Datasets: value of df['dataset'] -> name used in the stats output
+DATASETS = [('Random', 'Random'), ('GDS_rand', 'GDS')]
+ 
+# Sizes to quote as "from n=... to n=..." in the sentences. None = smallest and largest
+# size available for each algorithm; or e.g. (30, 80) for the nearest available sizes.
+QUOTE_SIZES = None
+ 
+STATS_DIR = 'Plots/AlgoEval/Stats'
+# Formats written next to each other ('pdf' is vector and the one to use in LaTeX).
+# Add 'eps' only if the journal insists on it: EPS cannot draw the shaded error bands.
+FORMATS = ('pdf', 'png')
+DPI = 600              # for the PNG
+FIG_W = 6.9            # inches, roughly the 174 mm full text width
  
  
 def prepare(df):
     """Rename the algorithms once, as plain strings (not categories), on a copy."""
     df = df.copy()
     df['algo'] = df['algo'].astype(str).replace(RENAME)
+    df['n'] = df['row_size']
     return df
  
  
-def mk_size_vs_col(df):
-    # tm_vs_score is the old scatter plot (Fig. 7). It still lives in Visualizations.vis;
-    # it is left unchanged here, so it still needs bigger fonts / fewer leader lines.
+def mk_size_vs_col(df, out='Plots/AlgoEval/Images/time_vs_score', only_common=False):
+    """Time-vs-quality scatter (Fig. 7): random (a) and GDS (b), same colours/markers,
+    one shared legend. The numbers behind the points go to STATS_DIR/time_vs_score.csv.
+    only_common=True keeps only matrices on which every algorithm was run (needs the
+    columns 'dir' and 'file_name'); use it if some algorithm ran on a subset only."""
     df = prepare(df)
  
-    #df = df[df['algo'] != 'TSP_LIN']
-    #df = df[df['algo'] != 'GTSP->TSP_LIN']
+    df = df[df['algo'] != 'TSP_LIN']
+    df = df[df['algo'] != 'GTSP->TSP_LIN']
  
-    df_rand = df[df['dataset']=='Random']
-    df_gds = df[df['dataset']=='GDS_rand']
- 
-    tm_vs_score(df_rand, title=' on random dataset', s=121)
-    tm_vs_score(df_gds, title=' on GDS dataset', s=122)
-    plt.show()
+    set_paper_style()
+    fig, axes = plt.subplots(1, 2, figsize=(FIG_W, 3.4))
+    tabs = []
+    for ax, (ds_key, ds_name) in zip(axes, DATASETS):
+        d = df[df['dataset'] == ds_key]
+        _, _, tab = tm_vs_score(d, ax=ax, relative_to=OPTIMAL,
+                                score_col=SCORE_COL, only_common=only_common)
+        tabs.append(tab.assign(dataset=ds_name))
+    fig.tight_layout()
+    add_panel_letters(axes)
+    if out:
+        save_figure(fig, out, formats=FORMATS, dpi=DPI)
+    else:
+        plt.show()
+    os.makedirs(STATS_DIR, exist_ok=True)
+    result = pd.concat(tabs)
+    result.to_csv(f'{STATS_DIR}/time_vs_score.csv')
+    print(result.round(3))
+    
+    return fig
  
  
 good_algos = [
@@ -72,73 +104,95 @@ good_algos = [
     "Hclust",
     "BEA",
     'TSP_LK',
-#    "TSP_LIN",
 ]
  
  
-def four_panel(df, out=None, ncol=3, band=None, logy_time=True):
-    """2x2 grid: rows = Random / GDS, columns = execution time / gap to optimal (%).
-    Same colours in every panel, one shared legend, panels labelled (a)-(d)."""
-    set_paper_style()
-    styles = make_styles(sorted(df['algo'].unique()))   # built once for all panels
-    df_rand = df[df['dataset']=='Random']
-    df_gds = df[df['dataset']=='GDS_rand']
+def comparison_figure(df, baseline, tag, out, time_label, score_label):
+    """2x2 figure: rows = Random / GDS, columns = time / score, each algorithm shown
+    relative to its baseline. Also writes the numbers behind it to STATS_DIR:
  
+        <tag>_per_size.csv   value (+- standard error) at every size
+        <tag>_summary.csv    first -> last size, change, linear trend with 95% CI
+        <tag>_sentences.txt  the same, as one readable line per algorithm
+    """
+    set_paper_style()
+    styles = make_styles(sorted(df['algo'].unique()))     # same colours in every panel
     fig, axes = plt.subplots(2, 2, figsize=(FIG_W, 5.4), sharex='col')
-    size_vs_col(df_rand, 'time',    ax=axes[0, 0], styles=styles, band=band, logy=logy_time)
-    gap_vs_size(df_rand, SCORE_COL, ax=axes[0, 1], styles=styles, instance=INSTANCE_COL, band='sem')
-    size_vs_col(df_gds,  'time',    ax=axes[1, 0], styles=styles, band=band, logy=logy_time)
-    gap_vs_size(df_gds,  SCORE_COL, ax=axes[1, 1], styles=styles, instance=INSTANCE_COL, band='sem')
+    metrics = [('time', 'ratio', time_label), (SCORE_COL, 'pct', score_label)]
+ 
+    tables, summaries, sentences, plotted = [], [], [], set()
+    for r, (ds_key, ds_name) in enumerate(DATASETS):
+        d = df[df['dataset'] == ds_key]
+        for c, (col, kind, label) in enumerate(metrics):
+            _, _, pairs = compare_vs_size(d, col, baseline, kind, INSTANCE_COL, styles,
+                                          ax=axes[r, c], ylabel=label)
+            plotted |= set(pairs['algo'])
+            metric = 'time' if col == 'time' else 'score'
+            tab = per_size_table(pairs, kind).assign(dataset=ds_name, metric=metric)
+            summ = trend_summary(pairs, kind, at=QUOTE_SIZES).assign(
+                dataset=ds_name, metric=metric)
+            tables.append(tab)
+            summaries.append(summ)
+            sentences.append(f'\n[{ds_name} / {metric}]')
+            sentences += [trend_sentence(row, kind) for _, row in summ.iterrows()]
     for ax in axes[0]:
-        ax.set_xlabel('')            # x label only on the bottom row (sharex='col')
+        ax.set_xlabel('')                 # x label only on the bottom row (sharex='col')
  
     fig.tight_layout()
     add_panel_letters(axes)
-    add_shared_legend(fig, styles, ncol=ncol, y=0.0)
+    add_shared_legend(fig, styles, algos=sorted(plotted), ncol=3, y=0.0)
     if out:
-        os.makedirs(os.path.dirname(out) or '.', exist_ok=True)
-        fig.savefig(out)             # PDF: fonts embedded (see set_paper_style)
+        save_figure(fig, out, formats=FORMATS, dpi=DPI)   # PDF = vector, PNG = 600 dpi
     else:
         plt.show()
+ 
+    os.makedirs(STATS_DIR, exist_ok=True)
+    pd.concat(tables).to_csv(f'{STATS_DIR}/{tag}_per_size.csv', index=False)
+    pd.concat(summaries).to_csv(f'{STATS_DIR}/{tag}_summary.csv', index=False)
+    text = '\n'.join(sentences).strip() + '\n'
+    with open(f'{STATS_DIR}/{tag}_sentences.txt', 'w') as fh:
+        fh.write(text)
+    print(text)
     return fig
  
  
-def mk_4plots(df, out='Plots/AlgoEval/Images/size_vs_simple_datasets.pdf'):
+def mk_4plots(df, out='Plots/AlgoEval/Images/vs_optimal.pdf'):
+    """Every algorithm compared with the optimal solver (TSP_gurobi):
+    time as 'x times as long as optimal', score as the gap to optimal in %."""
     pattern = "|".join(map(re.escape, good_algos))
     df = prepare(df)
     df = df[~df['algo'].str.contains('GTSP')]
     df = df[df["algo"].str.contains(pattern, na=False)]
-    four_panel(df, out)
+    return comparison_figure(
+        df, OPTIMAL, 'vs_optimal', out,
+        time_label='Time relative to optimal (×)',
+        score_label='Gap to optimal (%)')
  
  
-def mk_chain_plot(df, out='Plots/AlgoEval/Images/chains.pdf'):
-    chain_algos = [
+def mk_chain_plot(df, out='Plots/AlgoEval/Images/chains_vs_unchained.pdf'):
+    """Every chain compared with its own unchained version (the algorithm after '->'):
+    time as 'x times as long as unchained', score as the % change (negative = the
+    chain finds a better, i.e. lower, NS score)."""
+    chains = [
         'Hclust->Rand_Block_Swaps',
         'Hclust->Rand_Mirror',
         'Hclust->Rand_Swaps',
         'Hclust->TSP_gurobi',
     ]
- 
-    non_chains = [
-        'Rand_Block_Swaps',
-        'Rand_Mirror',
-        'Rand_Swaps',
-        'TSP_gurobi',
-    ]
+    baseline = {c: c.split('->')[-1] for c in chains}      # chain -> unchained version
     df = prepare(df)
-    df = df[~df['algo'].str.contains('GTSP')]
-    pattern = "|".join(map(re.escape, chain_algos + non_chains + ['Hclust']))
-    df = df[df["algo"].str.contains(pattern, na=False)]
- 
-    # The old linestyle_map is no longer needed: the style now comes from make_styles
-    # (solid = chain, dashed = algorithm on its own, thick black = optimal solver).
-    four_panel(df, out)
+    df = df[df['algo'].isin(chains + list(baseline.values()))]
+    return comparison_figure(
+        df, baseline, 'chains_vs_unchained', out,
+        time_label='Time, chain / unchained (×)',
+        score_label='Score change vs. unchained (%)')
  
  
 #mk_tabl1(df)
 #mk_fig2(df)
 #mk_fig3(df)
 #mk_fig4(df)
-mk_4plots(df)
+#mk_size_vs_col(df)
 mk_chain_plot(df)
+mk_4plots(df)
  

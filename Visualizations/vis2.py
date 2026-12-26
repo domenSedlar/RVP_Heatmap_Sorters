@@ -30,11 +30,11 @@ new_categories=[
        'TSP_LIN', 'TSP_LK'
 ]
 
-def mk_size_vs_col(df):
+def mk_tm_vs_score(df):
     df['algo'] = df['algo'].astype('category').cat.rename_categories(dict(zip(long_categories,new_categories)))
 
-    #df = df[df['algo'] != 'TSP_LIN']
-    #df = df[df['algo'] != 'GTSP->TSP_LIN']
+    df = df[df['algo'] != 'TSP_LIN']
+    df = df[df['algo'] != 'GTSP->TSP_LIN']
 
     df_rand = df[df['dataset']=='Random']
     df_gds = df[df['dataset']=='GDS_rand']
@@ -108,4 +108,5 @@ def mk_chain_plot(df):
 #mk_fig2(df)
 #mk_fig3(df)
 #mk_fig4(df)
-mk_chain_plot(df)
+mk_tm_vs_score(df)
+#mk_chain_plot(df)
